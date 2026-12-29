@@ -1,0 +1,49 @@
+<!doctype html><html dir="rtl" lang="ar"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دفتر النتائج | الإدارة</title><link rel="stylesheet" href="/ui.css">
+<nav><strong>إدارة الكشوفات</strong><a href="/">استعلام الطالب</a></nav>
+<main><div id="notice" role="status"></div>
+<section id="login"><h2>تسجيل دخول الإدارة</h2><form id="auth"><label>كلمة المرور<input required dir="ltr" type="password" autocomplete="current-password" id="pass"></label><button>دخول</button></form></section>
+<div id="panel" hidden>
+<div class="line"><small>تنتهي الجلسة بعد ٣٠ دقيقة</small><button id="logout" class="soft">خروج</button></div>
+<section id="issued" hidden><h2>رموز النتائج الجديدة</h2><p>احفظ الكشف في مكان خاص قبل مغادرة الصفحة. سلّم كل رمز لصاحبه فقط. لا يمكن استرجاع الرموز، ويمكن إصدار بديل بتحديث السجل.</p><button id="download">تنزيل الرموز CSV</button> <button id="dismiss" class="soft">تم الحفظ</button></section>
+<section><div class="line"><h2>استيراد كشف</h2><a href="/template.csv">تنزيل القالب ↓</a></div>
+<p>ملف واحد بحد أقصى ٢٠٠٠ سجل و٨ ميغابايت. استخدم CSV بترميز UTF-8 أو Excel بورقة واحدة أو PDF بجدول نصي مسطّر مطابق للقالب في كل صفحة. راجع اتجاه الأسماء في PDF قبل النشر.</p>
+<details><summary>تعليمات الحقول</summary>أول تسعة أعمدة مطلوبة. أدخل السنوات من 2017 إلى 2026. المراحل المقبولة هي السادس الابتدائي والثالث المتوسط والسادس الإعدادي والجامعة. للجامعة اكتب اسمها في المديرية والكلية في المدرسة والقسم في الفرع. نسّق الرقم الامتحاني كنص للحفاظ على الأصفار. اترك الحقول غير المنطبقة فارغة.</details>
+<input type="file" accept=".csv,.xlsx,.pdf" id="file"><button id="preview">معاينة الكشف</button>
+<div id="batch" hidden><p id="size"></p><div id="list"></div><p>تحقق من الأسماء والدرجات وأذونات النشر قبل الاعتماد.</p><button id="publish">اعتماد النتائج وإصدار الرموز</button></div></section>
+<details><summary>إضافة نتيجة أو تعديلها وتجديد رمزها</summary><p>للتعديل، املأ الحقول الستة الأولى كما في السجل المحفوظ ثم اضغط فتح السجل. تعديل أي حقل يُلغي الرمز القديم.</p><form id="single"><div id="inputs" class="grid"></div><div class="line"><button type="button" id="get" class="soft">فتح السجل</button><button id="save">إضافة وإصدار رمز</button><button type="button" id="empty" class="soft">تفريغ</button></div></form></details>
+<section><h2>النتائج حسب السنة والمرحلة</h2><div id="stats"></div></section></div></main>
+<script>
+const $=id=>document.getElementById(id);let token='',batch=[],codes=[],edit={},fields=[],expiry;
+function clear(){token='';location.reload()}
+async function api(path,data={},format=''){
+ const r=await fetch('/api/'+path,{method:'POST',headers:{Authorization:token,'X-Portal':'1','X-Format':format},body:format?data:JSON.stringify(data)});if(r.status===401){clear();throw Error('انتهت الجلسة')}
+ let d=await r.json();if(!r.ok)throw Error(d.error||'تعذر الحفظ');return d
+}
+function run(fn){return async e=>{e.preventDefault();$('notice').textContent='جارٍ التنفيذ…';let btns=[...document.querySelectorAll('button')];btns.forEach(b=>b.disabled=true);try{await fn();$('notice').textContent=''}catch(x){$('notice').textContent=x.message}finally{btns.forEach(b=>b.disabled=false)}}}
+function append(p,t,v){let n=document.createElement(t);n.textContent=v;p.append(n);return n}
+async function stats(){let rows=await api('summary');$('stats').textContent=rows.length?'':'لا توجد نتائج بعد';rows.forEach(r=>append($('stats'),'div',r.join(' • ')))}
+$('auth').onsubmit=run(async()=>{token=(await api('login',{password:$('pass').value})).token;$('pass').value='';expiry=setTimeout(clear,1800000);
+let schema=await (await fetch('/schema')).json();fields=schema.fields;$('inputs').replaceChildren();
+fields.forEach((k,i)=>{let l=append($('inputs'),'label',k+(i<9?' *':'')),n=append(l,i==1?'select':'input','');n.name=k;n.required=i<9;n.autocomplete='off';if(i===1)for(let v of schema.levels)n.add(new Option(v,v));if(i===5)l.after($('get'))});
+$('panel').hidden=true;$('login').hidden=true;$('panel').hidden=false;await stats()})
+$('logout').onclick=async()=>{try{await api('logout')}finally{clear()}}
+function resetBatch(){batch=[];$('batch').hidden=true;$('list').replaceChildren()}
+$('file').onchange=resetBatch;
+$('preview').onclick=run(async()=>{resetBatch();let f=$('file').files[0];if(!f)throw Error('اختر الملف أولاً');if(f.size>8000000)throw Error('حجم الملف كبير');
+batch=await api('preview',f,f.name.split('.').pop().toLowerCase());$('batch').hidden=false;$('size').textContent='عدد السجلات • '+batch.length;
+let tab=append($('list'),'table',''),head=append(tab,'tr',''),keys=fields.filter(k=>batch.some(r=>r[k]));keys.forEach(k=>append(head,'th',k));for(let row of batch){let tr=append(tab,'tr','');keys.forEach(k=>append(tr,'td',row[k]||''))}})
+function resetForm(){edit={};$('single').reset();$('save').textContent='إضافة وإصدار رمز'}
+$('empty').onclick=resetForm;
+const values=()=>Object.fromEntries(new FormData($('single')));
+$('get').onclick=run(async()=>{let d=await api('get',values());edit={id:d.id,rev:d.rev};fields.forEach(k=>$('single').elements.namedItem(k).value=d.row[k]||'');$('save').textContent='حفظ وإلغاء الرمز السابق'})
+async function commit(rows,info){
+ if(codes.length)throw Error('احفظ الرموز السابقة وأغلق إشعارها أولاً');
+ if(!confirm('هل راجعت البيانات ولديك الإذن بنشر هذه النتائج لأصحابها؟'))return;
+ codes=await api(info.id?'edit':'create',{...info,rows});$('issued').hidden=false;$('issued').scrollIntoView();resetForm();resetBatch();$('file').value='';await stats()
+}
+$('publish').onclick=run(()=>commit(batch,{}));$('single').onsubmit=run(()=>commit([values()],edit));
+$('download').onclick=()=>{let lines=[['الرقم الامتحاني','الاسم','المديرية','السنة','الدور','رمز النتيجة'],...codes];
+let blob=new Blob(['\ufeff'+lines.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='private-codes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$('dismiss').onclick=()=>{if(confirm('هل حفظت الرموز؟')){codes=[];$('issued').hidden=true}}
+window.onpagehide=()=>{document.body.replaceChildren()};window.onpageshow=e=>{if(e.persisted)location.reload()}
+</script></html>
